@@ -17,7 +17,7 @@ from typing import Optional, Tuple
 
 import torch
 from torch import Tensor
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision import datasets, transforms
 
 
@@ -30,6 +30,20 @@ class FashionMNISTLoaders:
     test: Optional[DataLoader]
     mean: float
     std: float
+
+
+class IndexedDataset(Dataset):
+    """Add the sample's dataset position to an existing dataset output."""
+
+    def __init__(self, dataset: Dataset) -> None:
+        self.dataset = dataset
+
+    def __len__(self) -> int:
+        return len(self.dataset)
+
+    def __getitem__(self, index: int):
+        image, target = self.dataset[index]
+        return image, target, index
 
 
 def stratified_split_indices(
@@ -93,6 +107,7 @@ def make_fashion_mnist_loaders(
     split_seed: int = 2026,
     download: bool = False,
     include_test: bool = False,
+    return_train_indices: bool = False,
 ) -> FashionMNISTLoaders:
     """Create reproducible Fashion-MNIST data loaders.
 
@@ -139,6 +154,8 @@ def make_fashion_mnist_loaders(
         transformed_dataset,
         validation_indices.tolist(),
     )
+    if return_train_indices:
+        train_dataset = IndexedDataset(train_dataset)
 
     shuffle_generator = torch.Generator().manual_seed(seed)
     loader_options = {
@@ -280,6 +297,7 @@ def main() -> int:
 
 __all__ = [
     "FashionMNISTLoaders",
+    "IndexedDataset",
     "make_fashion_mnist_loaders",
     "stratified_split_indices",
     "training_mean_and_std",

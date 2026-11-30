@@ -93,6 +93,7 @@ def compute_training_loss(
     images: Tensor,
     targets: Tensor,
     teacher: Optional[TeacherCNN],
+    cached_teacher_logits: Optional[Tensor],
     label_smoothing: float,
     temperature: float,
     alpha: float,
@@ -111,10 +112,13 @@ def compute_training_loss(
             epsilon=label_smoothing,
         )
 
-    if teacher is None:
-        raise ValueError("KD mode requires a teacher model")
-    with torch.no_grad():
-        teacher_logits = teacher(images)
+    if cached_teacher_logits is not None:
+        teacher_logits = cached_teacher_logits
+    else:
+        if teacher is None:
+            raise ValueError("KD mode requires a teacher model or cached logits")
+        with torch.no_grad():
+            teacher_logits = teacher(images)
     return knowledge_distillation_loss(
         logits,
         teacher_logits,
@@ -133,6 +137,7 @@ def train_one_epoch(
     device: torch.device,
     mode: str,
     teacher: Optional[TeacherCNN] = None,
+    teacher_logits_cache: Optional[Tensor] = None,
     label_smoothing: float = 0.1,
     temperature: float = 4.0,
     alpha: float = 0.5,
@@ -146,7 +151,22 @@ def train_one_epoch(
     total_loss = 0.0
     total_samples = 0
 
-    for images, targets in loader:
+    for batch in loader:
+        if len(batch) == 3:
+            images, targets, sample_indices = batch
+        else:
+            images, targets = batch
+            sample_indices = None
+
+        cached_teacher_logits = None
+        if teacher_logits_cache is not None:
+            if sample_indices is None:
+                raise ValueError("cached teacher logits require indexed training data")
+            cached_teacher_logits = teacher_logits_cache[sample_indices].to(
+                device,
+                non_blocking=True,
+            )
+
         images = images.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
 
@@ -157,6 +177,7 @@ def train_one_epoch(
             images=images,
             targets=targets,
             teacher=teacher,
+            cached_teacher_logits=cached_teacher_logits,
             label_smoothing=label_smoothing,
             temperature=temperature,
             alpha=alpha,
@@ -170,6 +191,43 @@ def train_one_epoch(
         total_samples += batch_size
 
     return total_loss / total_samples
+
+
+@torch.no_grad()
+def get_teacher_logits_cache(
+    *,
+    teacher: TeacherCNN,
+    indexed_dataset,
+    device: torch.device,
+    cache_path: Path,
+    batch_size: int,
+    num_workers: int,
+) -> Tensor:
+    """Load or create frozen teacher logits indexed by training position."""
+    if cache_path.exists():
+        saved = torch.load(cache_path, map_location="cpu", weights_only=True)
+        logits = saved["logits"]
+        if logits.shape == (len(indexed_dataset), 10):
+            print(f"teacher logits cache: {cache_path}")
+            return logits
+
+    teacher.eval()
+    loader = DataLoader(
+        indexed_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=torch.cuda.is_available(),
+    )
+    logits = torch.empty(len(indexed_dataset), 10, dtype=torch.float32)
+    for images, _, sample_indices in loader:
+        batch_logits = teacher(images.to(device, non_blocking=True)).cpu()
+        logits[sample_indices] = batch_logits
+
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"logits": logits}, cache_path)
+    print(f"created teacher logits cache: {cache_path}")
+    return logits
 
 
 @torch.no_grad()
@@ -237,6 +295,7 @@ def fit(args: argparse.Namespace) -> Path:
         split_seed=args.split_seed,
         download=args.download,
         include_test=False,
+        return_train_indices=args.mode == "kd",
     )
 
     if args.mode == "teacher":
@@ -246,8 +305,20 @@ def fit(args: argparse.Namespace) -> Path:
     model = model.to(device)
 
     teacher = None
+    teacher_logits_cache = None
     if args.mode == "kd":
         teacher = load_teacher(args.teacher_checkpoint, device)
+        cache_path = args.teacher_checkpoint.parent / (
+            f"train_teacher_logits_split{args.split_seed}.pt"
+        )
+        teacher_logits_cache = get_teacher_logits_cache(
+            teacher=teacher,
+            indexed_dataset=loaders.train.dataset,
+            device=device,
+            cache_path=cache_path,
+            batch_size=args.batch_size,
+            num_workers=args.num_workers,
+        )
 
     optimizer = Adam(
         model.parameters(),
@@ -279,6 +350,7 @@ def fit(args: argparse.Namespace) -> Path:
             device=device,
             mode=args.mode,
             teacher=teacher,
+            teacher_logits_cache=teacher_logits_cache,
             label_smoothing=args.label_smoothing,
             temperature=args.temperature,
             alpha=args.alpha,
