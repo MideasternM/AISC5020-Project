@@ -547,9 +547,7 @@ and that an over-confident teacher damages likelihood and calibration while leav
 
 \paragraph{Where they appear to disagree, and why.} With the oracle teacher, a higher temperature
 helped; on Fashion-MNIST it hurt. We think three facts explain the difference. First, the image
-teacher is not an oracle: at $90\%$ accuracy it is wrong on one image in ten. The synthetic
-experiment shows a sample-size interaction: with the over-confident teacher, $T=4$ lowers KL at $n=30$
-but raises it at $n=100$ and $n=1000$ (Section~\ref{sec:synthetic}).
+teacher is not an oracle: at $90\%$ accuracy it is wrong on one image in ten.
 Second, for the logits used in Figure~\ref{fig:diag}, the mean soft-gradient norm with $T^{2}$ rises from
 0.23 at $T=1$ to 0.90 at $T=8$. This shows that, in the tested range, the numerical value of $\alpha$
 alone does not fix the soft-term gradient magnitude. The Hessian tends to $(I-\one\one^{\top}/K)/K$ as
