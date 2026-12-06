@@ -98,6 +98,7 @@ smoothed_target = (1 - epsilon) * one_hot + epsilon / K
 | `src/evaluate_test.py` | 核对验证预测后，在冻结模型上运行一次官方测试集评估并保存 logits 与指标。 |
 | `src/analyze_results.py` | 汇总验证/测试指标、同种子配对差值、测试图片 bootstrap 区间、教师分组与温度诊断，并生成结果图。 |
 | `src/synthetic.py` | 运行真实类别概率已知的高斯合成实验，并保存汇总和图表。 |
+| `report/g24-report/main.tex` | 英文项目报告的 LaTeX 源文件，参考文献、图表和编译后的 PDF 也保存在同目录。 |
 | `results/gradient_check.csv` | 已生成的梯度核验结果。 |
 | `results/training/` | 30 次正式训练及一次早期 smoke run 的 checkpoint、历史和验证预测。 |
 | `results/test/` | 30 个模型的官方测试集预测和汇总指标。 |
