@@ -2,7 +2,7 @@
 
 本项目研究知识蒸馏（Knowledge Distillation, KD）中温度 `T`、蒸馏权重 `alpha` 和 `T^2` 梯度缩放对图像分类性能与置信度校准的影响。实验使用 Fashion-MNIST，在固定的数据划分上训练教师网络、普通学生、label smoothing 学生和多组 KD 学生，并同时报告 Accuracy、NLL 和 ECE。
 
-当前状态：计划中的 **30 次正式训练已经全部完成**。模型选择只使用验证集 NLL；官方 10,000 张测试图片尚未用于模型选择或结果汇报。
+当前状态：**30 次正式训练已经完成**。模型选择只使用验证集 NLL。最终配置冻结后，30 个 checkpoint 均在官方 10,000 张测试图片上评估一次，测试结果用于描述性比较，不参与模型选择。
 
 ## 1. 实验环境
 
@@ -95,8 +95,14 @@ smoothed_target = (1 - epsilon) * one_hot + epsilon / K
 | `src/metrics.py` | 从完整预测集合计算 Accuracy、NLL 和 15-bin ECE。 |
 | `src/gradient_check.py` | 使用解析公式、PyTorch autograd 和中心差分三种方式核验 KD 梯度。 |
 | `src/train.py` | 统一训练入口，支持教师、普通学生、label smoothing 和 KD；按验证 NLL 保存最佳 checkpoint 和验证 logits。 |
+| `src/evaluate_test.py` | 核对验证预测后，在冻结模型上运行一次官方测试集评估并保存 logits 与指标。 |
+| `src/analyze_results.py` | 汇总验证/测试指标、同种子配对差值、测试图片 bootstrap 区间、教师分组与温度诊断，并生成结果图。 |
+| `src/synthetic.py` | 运行真实类别概率已知的高斯合成实验，并保存汇总和图表。 |
 | `results/gradient_check.csv` | 已生成的梯度核验结果。 |
 | `results/training/` | 30 次正式训练及一次早期 smoke run 的 checkpoint、历史和验证预测。 |
+| `results/test/` | 30 个模型的官方测试集预测和汇总指标。 |
+| `results/analysis/`、`results/synthetic/` | 报告分析结果和合成实验结果。 |
+| `reports/figures/` | 分析脚本与合成实验生成的图表。 |
 
 运行梯度核验：
 
@@ -219,15 +225,35 @@ alpha = 0.75
 - ECE 必须在完整预测集合上计算，不能对每个 mini-batch 的 ECE 求平均。
 - `src/train.py` 不加载官方测试集，避免在模型选择阶段发生测试集泄漏。
 - 重复运行相同配置会覆盖对应目录中的 `best.pt`、`history.json` 和 `validation_predictions.pt`。
-- `data/` 已被 `.gitignore` 排除，但训练 checkpoint 尚未排除。上传仓库前应根据提交要求决定是否忽略 checkpoint，或使用 Git LFS。
+- `data/` 被 `.gitignore` 排除，首次运行训练或测试评估前需要按第 2 节下载 Fashion-MNIST。正式训练 checkpoint 与验证预测已保存在 `results/training/` 并随仓库提供，用于复现冻结模型的测试集评估。
 
-## 9. 后续工作
+## 9. 最终评估状态
 
-训练阶段已经结束。后续需要：
+最终配置 `T=1, alpha=0.75` 按验证集 NLL 冻结后，官方测试集评估、结果汇总和图表生成已完成。测试集结果只用于描述性比较，不参与配置选择。
 
-1. 保持最终配置 `T=1, alpha=0.75` 不变，编写独立测试集评估脚本。
-2. 对教师、普通学生、label smoothing 和最终 KD 的三个种子在官方测试集上各评估一次。
-3. 保存测试 logits，并生成 Accuracy、NLL、ECE 的主表、均值/标准差和同种子配对差值。
-4. 绘制可靠性图、温度/权重实验图和 `T^2` 消融图。
-5. 分析教师正确/错误及高/低置信样本上的学生表现。
+## 10. 测试集评估、分析与合成例子
+
+测试集评估只在模型选择冻结后运行。最终配置为 `T=1, alpha=0.75`。
+
+| 文件 | 用途 | 输出 |
+| --- | --- | --- |
+| `src/evaluate_test.py` | 先重算每个 `best.pt` 的验证集 logits 并与保存的结果核对（最大差 2.3e-5），再在官方测试集上对 30 个模型各评估一次 | `results/test/<run>/test_predictions.pt`, `results/test/test_metrics.csv` |
+| `src/analyze_results.py` | 三种子均值/标准差、相对普通学生的同种子配对差值、测试图片 bootstrap 区间、教师分组分析、软标签熵与软项梯度范数随 T 的变化，以及报告中的三张图 | `results/analysis/summary.json`, `reports/figures/fmnist_*.pdf` |
+| `src/synthetic.py` | 合成例子：3 类 2 维共协方差高斯，softmax 回归学生，oracle 与过度自信教师，n × alpha × T 网格各重复 50 次 | `results/synthetic/summary.json`, `reports/figures/synthetic_results.pdf` |
+
+```powershell
+python -m src.evaluate_test
+python -m src.analyze_results
+python -m src.synthetic
+```
+
+合成实验需要 SciPy 和 Matplotlib，分析脚本需要 Matplotlib。可在已有训练环境中安装：
+
+`pip install scipy matplotlib`
+
+报告实验的训练环境为 Python 3.12、PyTorch 2.5.1+cpu。测试评估和结果分析运行于 Python 3.13、PyTorch 2.15。
+
+## 11. 外部代码参考
+
+教师/学生 CNN 与蒸馏训练循环的结构参考了 PyTorch 官方知识蒸馏教程，固定版本为 [`pytorch/tutorials` commit `5277794075fd393cf24f139ac978f96bc06b5aa3`](https://github.com/pytorch/tutorials/tree/5277794075fd393cf24f139ac978f96bc06b5aa3/beginner_source/knowledge_distillation_tutorial.py)。数据加载与命令行组织参考了 [`pytorch/examples` commit `acc295dc7b90714f1bf47f06004fc19a7fe235c4`](https://github.com/pytorch/examples/tree/acc295dc7b90714f1bf47f06004fc19a7fe235c4/mnist/main.py)。本项目将其组织方式调整到 Fashion-MNIST，加入固定的分层训练/验证划分、训练集归一化、验证集 checkpoint 选择和多种子实验。知识蒸馏损失、label smoothing、ECE、梯度核验和合成实验按本项目公式与协议实现。
 
